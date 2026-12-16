@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#101114">
+<title>TraceCam - Drawing Assistant</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101114;color:#fff;font-family:Arial,sans-serif}
+header{padding:15px;display:flex;justify-content:space-between;align-items:center;background:#191a20}
+h2{margin:0;font-size:20px}small{color:#aaa}
+main{padding:12px}
+.stage{position:relative;width:100%;height:58vh;min-height:300px;max-height:650px;background:#25262b;border-radius:12px;overflow:hidden;touch-action:none}
+video{width:100%;height:100%;object-fit:cover}
+#reference{position:absolute;width:70%;height:auto;max-height:90%;object-fit:contain;left:50%;top:50%;transform:translate(-50%,-50%);opacity:.55;pointer-events:none;transform-origin:center;user-select:none;-webkit-user-drag:none}
+.placeholder{position:absolute;inset:0;display:flex;justify-content:center;align-items:center;text-align:center;color:#aaa;pointer-events:none}
+.controls{background:#1b1c22;border-radius:12px;padding:15px;margin-top:12px}
+.control{margin-bottom:17px}
+.control label{display:flex;justify-content:space-between;margin-bottom:8px;font-size:14px}
+input[type=range]{width:100%;accent-color:#66b5ff}
+.buttons{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
+button,.upload{background:#30323a;color:white;border:0;padding:13px 8px;border-radius:8px;font-size:14px;text-align:center;cursor:pointer}
+button.primary{background:#1976d2}
+button.locked{background:#167d51}
+.upload input{display:none}
+.status{margin-top:12px;color:#aaa;font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <div><h2>✏️ TraceCam</h2><small>AR Drawing Assistant</small></div>
+  <small>VERSION 1.0</small>
+</header>
+<main>
+  <div class="stage" id="stage">
+    <video id="camera" autoplay playsinline muted></video>
+    <div class="placeholder" id="placeholder"><div><div style="font-size:35px">📷</div>Camera not started<br><small>Press Start Camera below</small></div></div>
+    <img id="reference" alt="Drawing reference" hidden>
+  </div>
+  <div class="controls">
+    <div class="buttons">
+      <button class="primary" id="start">Start Camera</button>
+      <label class="upload">📁 Upload Image<input type="file" id="file" accept="image/*"></label>
+    </div>
+    <div class="control" style="margin-top:20px">
+      <label><span>Transparency</span><span id="opacityValue">55%</span></label>
+      <input id="opacity" type="range" min="0" max="100" value="55">
+    </div>
+    <div class="control">
+      <label><span>Image Size</span><span id="zoomValue">100%</span></label>
+      <input id="zoom" type="range" min="20" max="250" value="100">
+    </div>
+    <div class="control">
+      <label><span>Rotation</span><span id="rotationValue">0°</span></label>
+      <input id="rotation" type="range" min="-180" max="180" value="0">
+    </div>
+    <div class="buttons">
+      <button id="lock">🔓 Lock Image</button>
+      <button id="reset">↺ Reset Position</button>
+      <button id="flip">↔ Switch Camera</button>
+      <button id="fullscreen">⛶ Fullscreen</button>
+    </div>
+    <div class="status" id="status">Upload a reference image to begin.</div>
+  </div>
+  <p style="font-size:12px;color:#888;text-align:center">Drag to position • Pinch to resize • Use sliders for precision</p>
+</main>
+<script>
+const video=document.getElementById("camera"),stage=document.getElementById("stage"),img=document.getElementById("reference"),placeholder=document.getElementById("placeholder"),status=document.getElementById("status");
+const opacity=document.getElementById("opacity"),zoom=document.getElementById("zoom"),rotation=document.getElementById("rotation");
+let stream=null,facing="environment",locked=false,x=50,y=50,scale=1,angle=0;
+let pointers=new Map(),initialDistance=0,initialScale=1,startX=0,startY=0,originalX=50,originalY=50,objectUrl=null;
+function render(){
+  img.style.left=x+"%";img.style.top=y+"%";img.style.opacity=opacity.value/100;
+  img.style.transform=`translate(-50%,-50%) rotate(${angle}deg) scale(${scale})`;
+  document.getElementById("opacityValue").textContent=opacity.value+"%";
+  document.getElementById("zoomValue").textContent=Math.round(scale*100)+"%";
+  document.getElementById("rotationValue").textContent=angle+"°";
+  zoom.value=Math.round(scale*100);rotation.value=angle;
+}
+async function startCamera(){
+  if(!navigator.mediaDevices?.getUserMedia){status.textContent="Camera unavailable. Open this page using HTTPS in Chrome.";return}
+  try{
+    if(stream)stream.getTracks().forEach(track=>track.stop());
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:facing},width:{ideal:1920},height:{ideal:1080}}});
+    video.srcObject=stream;await video.play();placeholder.style.display="none";
+    status.textContent="Camera active. Position your paper.";document.getElementById("start").textContent="Camera Active";
+  }catch(error){status.textContent="Camera error: "+error.message+". Check camera permission and HTTPS."}
+}
+document.getElementById("start").onclick=startCamera;
+document.getElementById("file").onchange=e=>{
+  const file=e.target.files[0];if(!file)return;
+  if(objectUrl)URL.revokeObjectURL(objectUrl);
+  objectUrl=URL.createObjectURL(file);
+  img.onload=()=>{img.hidden=false;x=50;y=50;scale=1;angle=0;locked=false;updateLock();render();status.textContent="Reference image loaded."};
+  img.src=objectUrl;
+};
+opacity.oninput=render;
+zoom.oninput=()=>{scale=Number(zoom.value)/100;render()};
+rotation.oninput=()=>{angle=Number(rotation.value);render()};
+function updateLock(){
+  const button=document.getElementById("lock");
+  button.textContent=locked?"🔒 Image Locked":"🔓 Lock Image";
+  button.classList.toggle("locked",locked);
+  status.textContent=locked?"Image locked. Ready to draw.":"Image unlocked. You can adjust it.";
+}
+document.getElementById("lock").onclick=()=>{locked=!locked;updateLock()};
+document.getElementById("reset").onclick=()=>{x=50;y=50;scale=1;angle=0;opacity.value=55;locked=false;updateLock();render()};
+document.getElementById("flip").onclick=async()=>{facing=facing==="environment"?"user":"environment";await startCamera()};
+document.getElementById("fullscreen").onclick=async()=>{
+  try{if(!document.fullscreenElement)await document.documentElement.requestFullscreen();else await document.exitFullscreen()}
+  catch(e){status.textContent="Fullscreen unavailable in this browser."}
+};
+function distance(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+stage.addEventListener("pointerdown",e=>{
+  if(locked||img.hidden)return;
+  stage.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pointers.size===1){startX=e.clientX;startY=e.clientY;originalX=x;originalY=y}
+  else if(pointers.size===2){const pts=[...pointers.values()];initialDistance=distance(pts[0],pts[1]);initialScale=scale}
+});
+stage.addEventListener("pointermove",e=>{
+  if(!pointers.has(e.pointerId)||locked)return;
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pointers.size===1){
+    const rect=stage.getBoundingClientRect();
+    x=originalX+(e.clientX-startX)/rect.width*100;y=originalY+(e.clientY-startY)/rect.height*100;render();
+  }else if(pointers.size===2){
+    const pts=[...pointers.values()],d=distance(pts[0],pts[1]);
+    if(initialDistance>0){scale=Math.min(2.5,Math.max(.2,initialScale*d/initialDistance));render()}
+  }
+});
+function releasePointer(e){
+  pointers.delete(e.pointerId);
+  if(pointers.size===1){const p=[...pointers.values()][0];startX=p.x;startY=p.y;originalX=x;originalY=y}
+  if(pointers.size<2)initialDistance=0;
+}
+stage.addEventListener("pointerup",releasePointer);stage.addEventListener("pointercancel",releasePointer);
+window.addEventListener("beforeunload",()=>{if(stream)stream.getTracks().forEach(t=>t.stop());if(objectUrl)URL.revokeObjectURL(objectUrl)});
+render();
+</script>
+</body>
+</html>
